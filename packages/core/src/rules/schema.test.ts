@@ -117,6 +117,15 @@ describe('rule schema', () => {
       'when.cron: cron expression with 5 fields',
     ])
     expect(issues(when({ event: 'schedule.cron', cron: '0 18 * * *' }))).toEqual([])
+    expect(issues(when({ event: 'schedule.cron', cron: '0 25 * * *' }))).toEqual([
+      expect.stringMatching(/^when\.cron: cron does not parse: /),
+    ])
+    expect(issues(when({ event: 'schedule.cron', cron: '0 18 * * *', timezone: 'Mars/Olympus' }))).toEqual([
+      'when.timezone: unknown IANA time zone "Mars/Olympus"',
+    ])
+    expect(issues(when({ event: 'schedule.cron', cron: '0 18 * * *', timezone: 'Europe/Berlin' }))).toEqual(
+      [],
+    )
     expect(issues(when({ event: 'schedule.no_reply_within' }))).toEqual([
       'when.no_reply_within: schedule.no_reply_within needs a duration',
     ])

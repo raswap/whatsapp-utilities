@@ -4,7 +4,7 @@ import { RE2JS } from 're2js'
 import type { AccountConfig } from '../config/schema.js'
 import type { Db } from '../db/client.js'
 import type { AccountTables } from '../db/schema/account.js'
-import type { MessagePayload, StoredEvent } from '../events/types.js'
+import type { MessagePayload, RuleEvent } from '../events/types.js'
 import type { ActionKind, ApprovalMode, PlannedAction } from '../gate/types.js'
 import type { IdentityStore } from '../store/identities.js'
 import type { ChatRow, MessageStore } from '../store/messages.js'
@@ -92,7 +92,7 @@ export interface Plan {
   dropped: string | null
 }
 
-export function plan(e: StoredEvent, rules: readonly CompiledRule[], s: PlanState): Plan {
+export function plan(e: RuleEvent, rules: readonly CompiledRule[], s: PlanState): Plan {
   if (s.senderBlocked) {
     return {
       candidates: [],
@@ -150,7 +150,7 @@ export interface RateKey {
 }
 
 /** Fixed-window keys for a send action's `rate_limit` (PRD §7.5), one per dimension. */
-export function rateKeys(rule: CompiledRule, index: number, e: StoredEvent, now: Date): RateKey[] {
+export function rateKeys(rule: CompiledRule, index: number, e: RuleEvent, now: Date): RateKey[] {
   const action = rule.definition.actions[index]
   const inner = action && 'schedule' in action ? action.schedule.action : action
   if (!inner || !('send_message' in inner) || !inner.send_message.rate_limit) return []
@@ -170,7 +170,7 @@ export function rateKeys(rule: CompiledRule, index: number, e: StoredEvent, now:
 }
 
 /** Every counter key the candidate rules may read. */
-export function counterKeys(rules: readonly CompiledRule[], e: StoredEvent, now: Date): string[] {
+export function counterKeys(rules: readonly CompiledRule[], e: RuleEvent, now: Date): string[] {
   const keys = new Set<string>()
   for (const r of rules) {
     keys.add(`rule:${r.id}:matches`)
@@ -202,7 +202,7 @@ export function seededRng(seed: string): () => number {
 const needsMe = (r: CompiledRule) =>
   conditionsOf(r.definition).some((c) => c.condition.mentions_me !== undefined)
 
-export async function fetch(e: StoredEvent, planned: Plan, s: PlanState, d: FetchDeps): Promise<EvalContext> {
+export async function fetch(e: RuleEvent, planned: Plan, s: PlanState, d: FetchDeps): Promise<EvalContext> {
   const rules = planned.candidates
   const p = e.payload as MessagePayload
   const contact = e.senderId ? ((await d.identities.contactsByIds([e.senderId]))[0] ?? null) : null
@@ -347,7 +347,7 @@ export interface Evaluation {
 const QUIET_OVERRIDE_SCOPES = ['contact', 'chat', 'participant_in_group', 'thread'] as const
 
 /** Deterministic: the same event, rules and context give the same Evaluation (G5). */
-export function evaluate(e: StoredEvent, rules: readonly CompiledRule[], ctx: EvalContext): Evaluation {
+export function evaluate(e: RuleEvent, rules: readonly CompiledRule[], ctx: EvalContext): Evaluation {
   const out: Evaluation = { traces: [], actions: [], effects: [], deltas: [] }
   let stoppedBy: string | null = null
   for (const rule of rules) {
@@ -396,7 +396,7 @@ interface RuleResult {
   deltas: Delta[]
 }
 
-function evaluateRule(e: StoredEvent, rule: CompiledRule, ctx: EvalContext): RuleResult {
+function evaluateRule(e: RuleEvent, rule: CompiledRule, ctx: EvalContext): RuleResult {
   const def = rule.definition
   const base = { ruleId: rule.id, specificity: rule.specificity }
   const miss = (reason: string, conditions: ConditionResult[] = []): RuleResult => ({
@@ -492,7 +492,7 @@ function evaluateRule(e: StoredEvent, rule: CompiledRule, ctx: EvalContext): Rul
         index: i,
         runAt: new Date(ctx.now.getTime() + ms),
         chatId: e.chatId,
-        eventId: e.id,
+        eventId: e.triggerEventId ?? e.id,
         bodyHash: bodyHashOf(e),
         payload: built.kind === 'remember_fact' ? { effect: built } : { planned: built },
       })
@@ -519,7 +519,8 @@ function evaluateRule(e: StoredEvent, rule: CompiledRule, ctx: EvalContext): Rul
   }
 }
 
-function bodyHashOf(e: StoredEvent): string | null {
+/** sha256 of the message body or caption; what `scheduled_jobs.body_hash` and `messages.body_hash` hold. */
+export function bodyHashOf(e: RuleEvent): string | null {
   const p = e.payload as MessagePayload
   const body = p.body ?? p.caption
   return body ? createHash('sha256').update(body).digest('hex') : null
@@ -529,7 +530,7 @@ function bodyHashOf(e: StoredEvent): string | null {
 function buildAction(
   a: BaseAction,
   index: number,
-  e: StoredEvent,
+  e: RuleEvent,
   rule: CompiledRule,
   ctx: EvalContext,
   vars: TemplateVars,
@@ -609,7 +610,8 @@ function buildAction(
     ...(recipientContactId ? { recipientContactId } : {}),
     payload,
     ruleId: rule.id,
-    eventId: e.id,
+    // The message the action follows up (its edit or delete cancels the action); the key above uses the firing's own id.
+    eventId: e.triggerEventId ?? e.id,
     inboundOrigin: e.origin,
     ...(bodyHash ? { bodyHash } : {}),
     approval,

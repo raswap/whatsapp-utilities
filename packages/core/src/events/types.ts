@@ -35,6 +35,10 @@ export const EVENT_TYPES = [
 ] as const
 export type EventType = (typeof EVENT_TYPES)[number]
 
+/** Trigger-only event types (PRD FR-R1): minted per firing by the scheduler or a manual trigger, never persisted in `events`. */
+export const SYNTHETIC_EVENT_TYPES = ['schedule.cron', 'schedule.no_reply_within', 'manual'] as const
+export type SyntheticEventType = (typeof SYNTHETIC_EVENT_TYPES)[number]
+
 export type ChatType = 'dm' | 'group' | 'community' | 'broadcast' | 'channel' | 'status'
 export type MessageKind =
   | 'text'
@@ -151,6 +155,13 @@ export interface StoredEvent {
   isFromMe: boolean
   origin: Origin | null
   payload: EventPayload
+}
+
+/** What rules evaluate: a stored event, or a synthetic one shaped like it (design §3 scheduler). */
+export interface RuleEvent extends Omit<StoredEvent, 'type'> {
+  type: EventType | SyntheticEventType
+  /** For a `schedule.no_reply_within` firing: the stored message event it follows up; actions bind to it for edit/delete cancellation. */
+  triggerEventId?: string
 }
 
 export const MESSAGE_TYPES: ReadonlySet<EventType> = new Set(['message.received', 'message.sent'])

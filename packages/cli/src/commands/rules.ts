@@ -19,6 +19,7 @@ import {
 } from '@wamcp/core'
 import type { Command } from 'commander'
 import { type CliContext, cliActor, type GlobalOptions, loadContext, out, table } from '../context.js'
+import { buildRuntimes } from '../runtimes.js'
 
 /** One store per configured account plus the operator store for global rules; schemas are brought up to date first. */
 async function openStores(ctx: CliContext): Promise<RuleStores> {
@@ -203,6 +204,48 @@ export function registerRules(program: Command) {
             ? `${id} rolled back to version ${n} as version ${rule.version}`
             : `${id} already matches version ${n}`,
         )
+      } finally {
+        await ctx.close()
+      }
+    })
+
+  rules
+    .command('trigger <id>')
+    .option('--account <id>', 'account to fire in (required for a global rule with several accounts)')
+    .option('--chat <jid>', 'chat the synthetic event belongs to')
+    .option('--event <id>', 'stored event whose chat, sender and message the synthetic event copies')
+    .description('fire a rule now against a synthetic `manual` event (FR-R1)')
+    .action(async (id: string, o: { account?: string; chat?: string; event?: string }) => {
+      const opts = program.opts<GlobalOptions>()
+      const ctx = await loadContext(opts)
+      try {
+        const { rule } = await mustFind(await openStores(ctx), id)
+        const only = ctx.config.accounts.length === 1 ? ctx.config.accounts[0]?.id : undefined
+        const accountId = o.account ?? rule.account ?? only
+        if (!accountId) throw new Error(`global rule ${id}: pass --account <id>`)
+        if (rule.account !== null && rule.account !== accountId)
+          throw new Error(`rule ${id} belongs to account ${rule.account}`)
+        const rt = (await buildRuntimes(ctx, { fake: false, only: accountId })).get(accountId)
+        if (!rt) throw new Error(`no account ${accountId} in ${ctx.configPath}`)
+        await rt.start()
+        try {
+          const firing = await rt.trigger(id, {
+            ...(o.chat !== undefined ? { chatId: o.chat } : {}),
+            ...(o.event !== undefined ? { eventId: o.event } : {}),
+          })
+          out(opts, { account: accountId, ...firing }, () => {
+            const t = firing.traces.find((x) => x.ruleId === id)
+            const actions = t?.actions.map(
+              (a) => `  ${a.index} ${a.kind}: ${a.status}${a.reason ? ` (${a.reason})` : ''}`,
+            )
+            return [
+              `${id} fired in ${accountId} as event ${firing.eventId}: ${t ? t.outcome : 'skipped (scope)'}${t?.reason ? ` (${t.reason})` : ''}`,
+              ...(actions ?? []),
+            ].join('\n')
+          })
+        } finally {
+          await rt.stop()
+        }
       } finally {
         await ctx.close()
       }

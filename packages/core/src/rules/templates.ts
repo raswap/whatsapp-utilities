@@ -1,6 +1,6 @@
 import Mustache from 'mustache'
 import type { AccountConfig } from '../config/schema.js'
-import { MESSAGE_TYPES, type MessagePayload, type StoredEvent } from '../events/types.js'
+import { type EventType, MESSAGE_TYPES, type MessagePayload, type RuleEvent } from '../events/types.js'
 import { inBusinessHours, wallClock } from '../gate/hours.js'
 
 /**
@@ -122,7 +122,7 @@ export function renderTemplate(template: string, vars: TemplateVars, channel: Te
 }
 
 export interface TemplateInput {
-  event: StoredEvent
+  event: RuleEvent
   /** The quoted message, when the event quotes one. */
   quoted: { body: string | null } | null
   contact: { id: string; displayName: string | null; pushName: string | null } | null
@@ -144,7 +144,8 @@ export interface TemplateInput {
 export function templateVars(i: TemplateInput): TemplateVars {
   const e = i.event
   const p = e.payload as MessagePayload
-  const isMessage = MESSAGE_TYPES.has(e.type)
+  // A synthetic event based on a message (no_reply_within, manual with an event) renders message.* too.
+  const isMessage = MESSAGE_TYPES.has(e.type as EventType) || p.kind !== undefined
   const wall = wallClock(i.now, i.account.timezone)
   const local = new Intl.DateTimeFormat('en-CA', {
     timeZone: i.account.timezone,

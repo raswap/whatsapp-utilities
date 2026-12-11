@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { EVENT_TYPES } from '../events/types.js'
+import { EVENT_TYPES, SYNTHETIC_EVENT_TYPES } from '../events/types.js'
 import { ACTION_CLASS, type ActionClass } from '../gate/types.js'
 import { templateVariables } from './templates.js'
 
@@ -33,7 +33,7 @@ const TimeWindow = z
   .regex(/^(business_hours|\d{2}:\d{2}-\d{2}:\d{2})$/, 'business_hours or HH:MM-HH:MM')
 /** Rendered output is capped at 4 096 chars (FR-R3); a template longer than that can never render. */
 const Template = z.string().max(4096)
-// shortcut: 5 whitespace-separated fields only, croner parses the expression in PR 3
+/** Shape only; `validate.ts` compiles the expression with croner. */
 const CRON_RE = /^\s*\S+(\s+\S+){4}\s*$/
 
 export const RULE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/
@@ -136,7 +136,7 @@ export const ConditionSchema = z
 export type Condition = z.infer<typeof ConditionSchema>
 export const CONDITION_KEYS = Object.keys(conditionShape) as Array<keyof Condition>
 
-export const TRIGGERS = [...EVENT_TYPES, 'schedule.cron', 'schedule.no_reply_within', 'manual'] as const
+export const TRIGGERS = [...EVENT_TYPES, ...SYNTHETIC_EVENT_TYPES] as const
 export type Trigger = (typeof TRIGGERS)[number]
 
 // shortcut: any_of/all_of/not hold flat condition lists, no nesting; add z.lazy when a rule needs it
@@ -147,6 +147,8 @@ export const WhenSchema = z
     ignore_backfill: z.boolean().default(true),
     allow_backfill_sends: z.boolean().optional(),
     cron: z.string().regex(CRON_RE, 'cron expression with 5 fields').optional(),
+    /** IANA zone the cron runs in; defaults to the account zone (PRD §13 Timezone). */
+    timezone: NonEmpty.optional(),
     no_reply_within: Duration.optional(),
     any_of: z.array(ConditionSchema).min(1).optional(),
     all_of: z.array(ConditionSchema).min(1).optional(),
