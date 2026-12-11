@@ -1,3 +1,4 @@
+import { Cron } from 'croner'
 import { RE2JS } from 're2js'
 import YAML from 'yaml'
 import type { ActionClass } from '../gate/types.js'
@@ -185,6 +186,21 @@ export function validateRule(raw: unknown, opts: ValidateOptions = {}): Validati
 
   if (def.actions.length > MAX_ACTIONS)
     issues.push({ path: 'actions', message: `at most ${MAX_ACTIONS} actions, got ${def.actions.length}` })
+
+  if (def.when.cron !== undefined) {
+    try {
+      new Cron(def.when.cron)
+    } catch (e) {
+      issues.push({ path: 'when.cron', message: `cron does not parse: ${(e as Error).message}` })
+    }
+  }
+  if (def.when.timezone !== undefined) {
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: def.when.timezone })
+    } catch {
+      issues.push({ path: 'when.timezone', message: `unknown IANA time zone "${def.when.timezone}"` })
+    }
+  }
 
   for (const { path, text } of regexesOf(def)) {
     if (text.length > MAX_REGEX_LENGTH) {

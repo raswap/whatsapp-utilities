@@ -13,7 +13,8 @@ import { PolicyGate } from './gate/policy.js'
 import { accountSchemaName } from './ids.js'
 import type { OperatorChannel } from './operator/channel.js'
 import { OperatorState } from './operator/state.js'
-import { RuleRunner } from './rules/runner.js'
+import { type Firing, RuleRunner, type TriggerOptions } from './rules/runner.js'
+import { Scheduler } from './rules/scheduler.js'
 import type { TargetsConfig } from './rules/schema.js'
 import { RuleStore } from './rules/store.js'
 import type { Codec } from './store/codec.js'
@@ -28,8 +29,12 @@ export interface AccountRuntime {
   limiter: Limiter
   /** The account's rule store; global rules come from `RuntimeDeps.globalRules`. */
   rules: RuleStore
+  /** Drives `scheduled_jobs`: cron, no_reply_within and delayed actions (design §3). */
+  scheduler: Scheduler
   start(): Promise<void>
   stop(): Promise<void>
+  /** `manual` trigger (FR-R1): evaluates one active rule against a synthetic event. */
+  trigger(ruleId: string, opts?: TriggerOptions): Promise<Firing>
   /** Account kill switch (PRD FR-A6); audited. */
   setPaused(paused: boolean, actor: string): Promise<void>
 }
@@ -50,6 +55,8 @@ export interface RuntimeDeps {
   approvalTtlMs?: number
   unknownResolveWindowMs?: number
   sleep?: (ms: number) => Promise<void>
+  /** Scheduler poll interval; 0 runs no poll loop (tests call `scheduler.tick()`). */
+  schedulerPollMs?: number
 }
 
 /** Wires pipeline, gate, executor, and audit for one account. Used by `wamcp serve` and tests. */
@@ -118,10 +125,22 @@ export function createAccountRuntime(d: RuntimeDeps): AccountRuntime {
     executor,
     rules,
     ...(d.globalRules ? { globalRules: d.globalRules } : {}),
+    events: pipeline.events,
     clock: d.clock,
     log: d.log,
   })
   pipeline.onEvent(runner.handler())
+  const scheduler = new Scheduler({
+    db,
+    tables,
+    account: d.config,
+    runner,
+    executor,
+    events: pipeline.events,
+    clock: d.clock,
+    log: d.log,
+    ...(d.schedulerPollMs !== undefined ? { pollMs: d.schedulerPollMs } : {}),
+  })
   pipeline.attach(d.connector)
   const operatorState = new OperatorState(db)
   return {
@@ -133,14 +152,18 @@ export function createAccountRuntime(d: RuntimeDeps): AccountRuntime {
     audit,
     limiter,
     rules,
+    scheduler,
     async start() {
       await pipeline.start()
+      await scheduler.start()
       await d.connector.start()
     },
     async stop() {
       await d.connector.stop()
+      await scheduler.stop()
       await pipeline.stop()
     },
+    trigger: (ruleId, opts) => runner.trigger(ruleId, opts),
     async setPaused(paused, actor) {
       await operatorState.setAccountPaused(d.config.id, paused)
       await audit.append({

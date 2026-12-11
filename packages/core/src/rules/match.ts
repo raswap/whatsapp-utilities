@@ -1,4 +1,4 @@
-import type { ChatType, MessagePayload, StoredEvent } from '../events/types.js'
+import type { ChatType, MessagePayload, RuleEvent } from '../events/types.js'
 import { type BusinessHours, inBusinessHours, inClockWindow } from '../gate/hours.js'
 import type { RuleDefinition, ScopeKey } from './schema.js'
 
@@ -47,7 +47,7 @@ export function inTimeWindow(window: string, now: Date, zone: string, bh: Busine
 }
 
 /** Scopes compose with AND; an empty scope matches every event. */
-export function matchesScope(scope: RuleScope, e: StoredEvent, ctx: MatchContext): boolean {
+export function matchesScope(scope: RuleScope, e: RuleEvent, ctx: MatchContext): boolean {
   const p = e.payload as MessagePayload
   for (const key of Object.keys(scope) as ScopeKey[]) {
     const want = scope[key]

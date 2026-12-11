@@ -31,6 +31,17 @@ vi.mock('../context.js', async (orig) => ({
   ...(await orig<typeof import('../context.js')>()),
   loadContext: vi.fn(async () => ctx),
 }))
+// `rules trigger` starts the account runtime; here it runs on an in-memory connector.
+vi.mock('../runtimes.js', async (orig) => {
+  const real = await orig<typeof import('../runtimes.js')>()
+  return {
+    ...real,
+    buildRuntimes: (
+      c: Parameters<typeof real.buildRuntimes>[0],
+      o: Parameters<typeof real.buildRuntimes>[1],
+    ) => real.buildRuntimes(c, { ...o, fake: true }),
+  }
+})
 
 const STARTER = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', 'rules', 'starter')
 
@@ -245,6 +256,45 @@ describe('wamcp rules', () => {
         (x: { changed: boolean }) => !x.changed,
       ),
     ).toBe(true)
+  })
+
+  it('trigger fires a rule against a synthetic manual event and reports the trace', async () => {
+    const manual = resolve(dir, 'manual')
+    mkdirSync(manual)
+    writeFileSync(
+      resolve(manual, 'manual.yaml'),
+      'id: main-ping\nenabled: true\nscope:\n  account: main\nwhen:\n  event: manual\nactions:\n  - set_label: pinged\n  - send_message:\n      text: "pong"\npolicy:\n  approval: approve\n',
+    )
+    const imported = await json('--json', 'rules', 'import', manual)
+    expect(imported.data.ok).toBe(true)
+    await run('rules', 'enable', 'main-ping')
+    const text = await run('rules', 'trigger', 'main-ping', '--chat', 'c@s.whatsapp.net')
+    expect(text.stdout).toMatch(
+      /^main-ping fired in main as event [0-9A-Z]{26}: matched\n {2}0 set_label: planned\n {2}1 send_message: planned\n$/,
+    )
+    const j = await json('--json', 'rules', 'trigger', 'main-ping')
+    expect(j.data).toMatchObject({
+      account: 'main',
+      traces: [
+        {
+          ruleId: 'main-ping',
+          outcome: 'matched',
+          actions: [
+            { index: 0, kind: 'set_label', status: 'planned' },
+            { index: 1, kind: 'send_message', status: 'planned' },
+          ],
+        },
+      ],
+    })
+    // A disabled rule, a rule of another account, and an unknown account are refused.
+    await expect(run('rules', 'trigger', 'urgent-notify')).rejects.toThrow(/urgent-notify is not enabled/)
+    await expect(run('rules', 'trigger', 'main-ping', '--account', 'other')).rejects.toThrow(
+      /belongs to account main/,
+    )
+    await expect(run('rules', 'trigger', 'urgent-notify', '--account', 'ghost')).rejects.toThrow(
+      /no account ghost/,
+    )
+    await expect(run('rules', 'trigger', 'nope')).rejects.toThrow(/no rule nope/)
   })
 
   it('import --watch re-imports on change until SIGINT', async () => {

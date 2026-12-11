@@ -39,6 +39,7 @@ Decided with the owner on 2026-10-08 before the first line of P0a code. Each row
 | T33 | Bridge failures | `call_tool` and `notify` fail once, no retry; one operator alert per rule per hour; counts toward the 5-error suspension | Decided 2026-10-22 |
 | T34 | Keyword matching | Case-insensitive, NFKC-normalised, diacritics stripped, substring; `regex` for precision | Decided 2026-10-22 |
 | T35 | P1 delivery | Five PRs: schema+storage+import; engine+conditions+actions+wiring; triggers; test_rule+explain_event+tools+CLI; bridge | Decided 2026-10-22; see `docs/rule-engine-design.md` |
+| T36 | Quiet hours and approvals | PRD 7.6 check 6 passes an approve-mode action into the approval queue instead of blocking it; the human approval is the quiet-hours override. Auto sends after hours stay blocked | Decided 2026-12-11; makes the away-ack starter workable |
 
 ## P0a pull request plan
 

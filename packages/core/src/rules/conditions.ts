@@ -1,7 +1,7 @@
 import type { RE2JS } from 're2js'
 import type { AccountConfig } from '../config/schema.js'
 import type { AccountTables } from '../db/schema/account.js'
-import type { MessagePayload, StoredEvent } from '../events/types.js'
+import type { MessagePayload, RuleEvent } from '../events/types.js'
 import type { BusinessHours } from '../gate/hours.js'
 import type { ChatRow, MessageRow } from '../store/messages.js'
 import { inTimeWindow } from './match.js'
@@ -70,7 +70,7 @@ export function regexMatches(regexes: CompiledRegexes, pattern: string, text: st
   return re.test(text.length > MAX_REGEX_INPUT ? text.slice(0, MAX_REGEX_INPUT) : text)
 }
 
-function bodyOf(e: StoredEvent): string {
+function bodyOf(e: RuleEvent): string {
   const p = e.payload as MessagePayload
   return p.body ?? p.caption ?? ''
 }
@@ -112,7 +112,7 @@ export interface ConditionDeps {
  */
 export function evaluateCondition(
   c: Condition,
-  e: StoredEvent,
+  e: RuleEvent,
   ctx: EvalContext,
   deps: ConditionDeps,
 ): ConditionResult[] {
@@ -133,7 +133,7 @@ export function evaluateCondition(
 function one(
   key: KnownKey,
   c: Condition,
-  e: StoredEvent,
+  e: RuleEvent,
   p: MessagePayload,
   ctx: EvalContext,
   deps: ConditionDeps,
